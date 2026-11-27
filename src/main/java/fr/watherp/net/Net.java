@@ -153,6 +153,40 @@ public final class Net {
         }
     }
 
+    /**
+     * Quelqu'un propose de nous montrer son billet de train. Le contenu du billet n'est PAS envoyé : il ne l'est
+     * qu'une fois la proposition acceptée (OpenIdentity).
+     */
+    public record ShowRequest(int id, String fromName, int seconds, int popupSeconds) implements CustomPayload {
+        public static final Id<ShowRequest> ID = pid("show_request");
+        public static final PacketCodec<RegistryByteBuf, ShowRequest> CODEC = PacketCodec.of(
+            (v, b) -> {
+                b.writeVarInt(v.id);
+                b.writeString(v.fromName);
+                b.writeVarInt(v.seconds);
+                b.writeVarInt(v.popupSeconds);
+            },
+            b -> new ShowRequest(b.readVarInt(), b.readString(), b.readVarInt(), b.readVarInt()));
+
+        @Override
+        public Id<? extends CustomPayload> getId() {
+            return ID;
+        }
+    }
+
+    /** Proposition de consultation terminée (id = -1 : toutes). */
+    public record ShowRequestGone(int id) implements CustomPayload {
+        public static final Id<ShowRequestGone> ID = pid("show_request_gone");
+        public static final PacketCodec<RegistryByteBuf, ShowRequestGone> CODEC = PacketCodec.of(
+            (v, b) -> b.writeVarInt(v.id + 1),
+            b -> new ShowRequestGone(b.readVarInt() - 1));
+
+        @Override
+        public Id<? extends CustomPayload> getId() {
+            return ID;
+        }
+    }
+
     /** Ouvre le menu de saisie d'un pseudonyme pour répondre à une proposition. */
     public record OpenAlias(int proposalId) implements CustomPayload {
         public static final Id<OpenAlias> ID = pid("open_alias");
@@ -974,6 +1008,22 @@ public final class Net {
         }
     }
 
+    /** Réponse à une proposition de consultation de billet : accept | decline. */
+    public record ShowRequestAction(int id, String action) implements CustomPayload {
+        public static final Id<ShowRequestAction> ID = pid("show_request_action");
+        public static final PacketCodec<RegistryByteBuf, ShowRequestAction> CODEC = PacketCodec.of(
+            (v, b) -> {
+                b.writeVarInt(v.id);
+                b.writeString(v.action, 16);
+            },
+            b -> new ShowRequestAction(b.readVarInt(), b.readString(16)));
+
+        @Override
+        public Id<? extends CustomPayload> getId() {
+            return ID;
+        }
+    }
+
     // ============================================================ enregistrement
 
     public static void registerTypes() {
@@ -998,6 +1048,8 @@ public final class Net {
         PayloadTypeRegistry.playS2C().register(Contacts.ID, Contacts.CODEC);
         PayloadTypeRegistry.playS2C().register(Debrief.ID, Debrief.CODEC);
         PayloadTypeRegistry.playS2C().register(OpenIdentity.ID, OpenIdentity.CODEC);
+        PayloadTypeRegistry.playS2C().register(ShowRequest.ID, ShowRequest.CODEC);
+        PayloadTypeRegistry.playS2C().register(ShowRequestGone.ID, ShowRequestGone.CODEC);
 
         PayloadTypeRegistry.playC2S().register(SubmitName.ID, SubmitName.CODEC);
         PayloadTypeRegistry.playC2S().register(Introduce.ID, Introduce.CODEC);
@@ -1023,5 +1075,6 @@ public final class Net {
         PayloadTypeRegistry.playC2S().register(RequestDebrief.ID, RequestDebrief.CODEC);
         PayloadTypeRegistry.playC2S().register(SaveIdentity.ID, SaveIdentity.CODEC);
         PayloadTypeRegistry.playC2S().register(ShowIdentity.ID, ShowIdentity.CODEC);
+        PayloadTypeRegistry.playC2S().register(ShowRequestAction.ID, ShowRequestAction.CODEC);
     }
 }

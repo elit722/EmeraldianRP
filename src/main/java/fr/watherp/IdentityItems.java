@@ -2,6 +2,8 @@ package fr.watherp;
 
 import dev.doctor4t.wathe.index.WatheItems;
 import fr.watherp.net.Net;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.item.Item;
@@ -15,6 +17,7 @@ import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
 
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
 
@@ -26,6 +29,32 @@ public final class IdentityItems {
     private static final Map<UUID, Long> lastShow = new HashMap<>();
     /** Distance maximale pour montrer ses papiers à quelqu'un (blocs). */
     private static final double SHOW_RANGE = 6.0;
+    /** Distance maximale entre les deux joueurs au moment où le destinataire accepte (un peu plus large : il a pu bouger). */
+    private static final double ACCEPT_RANGE = 12.0;
+
+    /**
+     * Proposition de consultation en attente. Le billet est « photographié » au moment de la proposition et n'est envoyé
+     * au destinataire qu'une fois qu'il a accepté : tant qu'il n'a rien accepté, son client ne reçoit AUCUN contenu.
+     */
+    private static final class PendingShow {
+        final int id;
+        final UUID from, to;
+        final Identity identity;
+        int ticksLeft;
+
+        PendingShow(int id, UUID from, UUID to, Identity identity, int ticks) {
+            this.id = id;
+            this.from = from;
+            this.to = to;
+            this.identity = identity;
+            this.ticksLeft = ticks;
+        }
+    }
+
+    private static final Map<Integer, PendingShow> pending = new HashMap<>();
+    private static int nextShowId = 1;
+
+    private enum Sent { OK, PENDING }
 
     public static void register() {
         PAPER = Registry.register(Registries.ITEM, Identifier.of(WatheRP.MOD_ID, "identity_paper"),
@@ -37,6 +66,8 @@ public final class IdentityItems {
         } catch (Throwable t) {
             WatheRP.LOGGER.warn("Billet de train : onglet Wathe introuvable ({})", t.toString());
         }
+        ServerTickEvents.END_SERVER_TICK.register(IdentityItems::tick);
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> pending.clear());
     }
 
     public static ItemStack newPaper() {
@@ -167,7 +198,10 @@ public final class IdentityItems {
         return false;
     }
 
-    /** Montre la fiche à {@code to}. Si ce sont les papiers de celui qui les montre, {@code to} apprend son nom RP (lui ne connaît pas {@code to} pour autant). */
+    /**
+     * Ouvre réellement la fiche chez {@code to}. N'est appelée qu'APRÈS son acceptation (voir {@link #respond}).
+     * Si ce sont les papiers de celui qui les montre, {@code to} apprend son nom RP (lui ne connaît pas {@code to} pour autant).
+     */
     private static void deliver(ServerPlayerEntity from, ServerPlayerEntity to, Identity id) {
         MinecraftServer server = from.getServer();
         String shownName = ownerName(id);
@@ -187,7 +221,65 @@ public final class IdentityItems {
         return id;
     }
 
-    /** Clic droit sur un joueur : lui montrer son billet. */
+    /** Comment {@code viewer} appelle {@code other} : son surnom, sinon le nom sous lequel il le connaît, sinon {@code fallback}. */
+    private static String labelFor(ServerPlayerEntity viewer, ServerPlayerEntity other, String fallback) {
+        String nick = ContactBook.nick(viewer.getUuid(), other.getUuid());
+        if (nick != null && !nick.isBlank()) return nick;
+        RpGame.Known k = RpGame.knowledgeOf(viewer.getUuid()).get(other.getUuid());
+        return k == null ? fallback : k.name();
+    }
+
+    /** Envoie à {@code to} une PROPOSITION de regarder le billet (rien n'est affiché chez lui tant qu'il n'a pas accepté). */
+    private static Sent sendRequest(ServerPlayerEntity from, ServerPlayerEntity to, Identity id) {
+        for (PendingShow s : pending.values()) {
+            if (s.from.equals(from.getUuid()) && s.to.equals(to.getUuid())) return Sent.PENDING;
+        }
+        int seconds = RpConfig.INSTANCE.proposalSeconds;
+        PendingShow s = new PendingShow(nextShowId++, from.getUuid(), to.getUuid(), id, seconds * 20);
+        pending.put(s.id, s);
+        ServerPlayNetworking.send(to, new Net.ShowRequest(s.id, labelFor(to, from, "Quelqu'un"), seconds, RpConfig.INSTANCE.proposalPopupSeconds));
+        return Sent.OK;
+    }
+
+    /** Expiration des propositions restées sans réponse. */
+    private static void tick(MinecraftServer server) {
+        if (pending.isEmpty()) return;
+        Iterator<PendingShow> it = pending.values().iterator();
+        while (it.hasNext()) {
+            PendingShow s = it.next();
+            if (--s.ticksLeft > 0) continue;
+            it.remove();
+            ServerPlayerEntity to = server.getPlayerManager().getPlayer(s.to);
+            if (to != null) ServerPlayNetworking.send(to, new Net.ShowRequestGone(s.id));
+        }
+    }
+
+    /** Réponse du destinataire (touche, popup ou centre des notifications) : « accept » ouvre la fiche chez lui, « decline » l'écarte. */
+    public static void respond(ServerPlayerEntity to, int id, String action) {
+        MinecraftServer server = to.getServer();
+        if (server == null || (!"accept".equals(action) && !"decline".equals(action))) return;
+        PendingShow s = pending.get(id);
+        if (s == null || !s.to.equals(to.getUuid())) return;
+        pending.remove(id);
+        ServerPlayNetworking.send(to, new Net.ShowRequestGone(id));
+        ServerPlayerEntity from = server.getPlayerManager().getPlayer(s.from);
+        if ("decline".equals(action)) {
+            if (from != null) from.sendMessage(Msg.info(labelFor(from, to, "Cette personne") + " n'a pas souhaité regarder votre billet."), true);
+            return;
+        }
+        if (from == null || from.isSpectator()) {
+            to.sendMessage(Msg.err("Cette personne n'est plus là."), true);
+            return;
+        }
+        if (from.getWorld() != to.getWorld() || from.squaredDistanceTo(to) > ACCEPT_RANGE * ACCEPT_RANGE) {
+            to.sendMessage(Msg.err("Cette personne est trop loin."), true);
+            return;
+        }
+        deliver(from, to, s.identity);
+        from.sendMessage(Msg.info(labelFor(from, to, "Cette personne") + " regarde votre billet."), true);
+    }
+
+    /** Clic droit sur un joueur : lui PROPOSER de regarder son billet (il doit accepter). */
     public static void showTo(ServerPlayerEntity from, ServerPlayerEntity to, ItemStack stack) {
         if (to == from || to.isSpectator()) return;
         Identity id = filled(from, stack);
@@ -197,12 +289,15 @@ public final class IdentityItems {
             return;
         }
         if (cooldown(from)) return;
-        deliver(from, to, id);
-        RpGame.Known k = RpGame.knowledgeOf(from.getUuid()).get(to.getUuid());
-        from.sendMessage(Msg.info("Vous montrez votre billet à " + (k == null ? "cette personne" : k.name()) + "."), true);
+        String who = labelFor(from, to, "cette personne");
+        if (sendRequest(from, to, id) == Sent.PENDING) {
+            from.sendMessage(Msg.err("Vous avez déjà proposé de montrer votre billet à " + who + " : en attente de sa réponse."), true);
+        } else {
+            from.sendMessage(Msg.info("Vous proposez de montrer votre billet à " + who + " (en attente de sa réponse)."), true);
+        }
     }
 
-    /** Bouton « Montrer aux joueurs proches » de l'écran du billet. */
+    /** Bouton « Montrer aux joueurs proches » de l'écran du billet : une proposition à chacun, chacun accepte ou non. */
     public static void showAll(ServerPlayerEntity from) {
         MinecraftServer server = from.getServer();
         ItemStack stack = heldPaper(from);
@@ -214,14 +309,15 @@ public final class IdentityItems {
         Identity id = filled(from, stack);
         if (id == null || cooldown(from)) return;
         double r = RpConfig.INSTANCE.introAllRadius;
-        int n = 0;
+        int near = 0, n = 0;
         for (ServerPlayerEntity to : server.getPlayerManager().getPlayerList()) {
             if (to == from || to.isSpectator() || to.isCreative() || to.getWorld() != from.getWorld()) continue;
             if (from.squaredDistanceTo(to) > r * r) continue;
-            deliver(from, to, id);
-            n++;
+            near++;
+            if (sendRequest(from, to, id) == Sent.OK) n++;
         }
-        from.sendMessage(n == 0 ? Msg.err("Personne à moins de " + (int) r + " blocs.")
-            : Msg.info("Vous montrez votre billet à " + n + " personne" + (n > 1 ? "s" : "") + "."), true);
+        from.sendMessage(near == 0 ? Msg.err("Personne à moins de " + (int) r + " blocs.")
+            : n == 0 ? Msg.err("Vous avez déjà proposé de montrer votre billet à ces personnes : en attente de leur réponse.")
+            : Msg.info("Vous proposez de montrer votre billet à " + n + " personne" + (n > 1 ? "s" : "") + " (en attente de leur réponse)."), true);
     }
 }

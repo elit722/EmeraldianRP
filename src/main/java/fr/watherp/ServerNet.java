@@ -69,6 +69,9 @@ public final class ServerNet {
         ServerPlayNetworking.registerGlobalReceiver(Net.ShowIdentity.ID, (payload, ctx) ->
             IdentityItems.showAll(ctx.player()));
 
+        ServerPlayNetworking.registerGlobalReceiver(Net.ShowRequestAction.ID, (payload, ctx) ->
+            IdentityItems.respond(ctx.player(), payload.id(), payload.action()));
+
         ServerPlayNetworking.registerGlobalReceiver(Net.Reveal.ID, (payload, ctx) ->
             RpGame.reveal(ctx.player(), payload.target()));
 

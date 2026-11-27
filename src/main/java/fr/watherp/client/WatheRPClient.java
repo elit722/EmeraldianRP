@@ -32,7 +32,7 @@ import org.lwjgl.glfw.GLFW;
 import java.util.Set;
 
 public class WatheRPClient implements ClientModInitializer {
-    public static KeyBinding panelKey, acceptKey, aliasKey, helpKey, commandsKey, chatsKey, contactsKey, introAllKey, wheelKey, wheelKey2;
+    public static KeyBinding panelKey, acceptKey, aliasKey, viewKey, helpKey, commandsKey, chatsKey, contactsKey, introAllKey, wheelKey, wheelKey2;
 
     /**
      * Objets Wathe avec lesquels un clic droit sur un joueur NE déclenche PAS la présentation : tous les autres objets Wathe
@@ -53,6 +53,8 @@ public class WatheRPClient implements ClientModInitializer {
         panelKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.watherp.panel", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_N, "category.watherp"));
         acceptKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.watherp.accept", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_J, "category.watherp"));
         aliasKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.watherp.alias", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, "category.watherp"));
+        // accepter de regarder le billet de train que quelqu'un propose de nous montrer
+        viewKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.watherp.viewid", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_B, "category.watherp"));
 
         helpKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.watherp.help", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, "category.watherp"));
         commandsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.watherp.commands", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, "category.watherp"));
@@ -147,6 +149,10 @@ public class WatheRPClient implements ClientModInitializer {
             ctx.client().setScreen(new IdentityScreen(payload.editable(), payload.shownBy(), payload.identity()));
         });
 
+        // proposition de regarder le billet de quelqu'un : AUCUNE fiche ne s'ouvre tant que le joueur n'a pas accepté
+        ClientPlayNetworking.registerGlobalReceiver(Net.ShowRequest.ID, (payload, ctx) -> ClientRp.onShowRequest(payload));
+        ClientPlayNetworking.registerGlobalReceiver(Net.ShowRequestGone.ID, (payload, ctx) -> ClientRp.onShowRequestGone(payload.id()));
+
         ClientPlayNetworking.registerGlobalReceiver(Net.Proposal.ID, (payload, ctx) -> ClientRp.onProposal(payload));
         ClientPlayNetworking.registerGlobalReceiver(Net.ProposalGone.ID, (payload, ctx) -> ClientRp.onProposalGone(payload.id()));
 
@@ -226,6 +232,10 @@ public class WatheRPClient implements ClientModInitializer {
                 Net.Proposal p = ClientRp.activeProposal();
                 if (p != null) openAlias(mc, p.id(), p.fromName());
             }
+            while (viewKey.wasPressed()) {
+                ClientRp.ShowReq r = ClientRp.activeShowRequest();
+                if (r != null) answerShow(r.req.id(), true);
+            }
             while (helpKey.wasPressed()) {
                 if (mc.currentScreen == null) requestHelp();
             }
@@ -275,8 +285,14 @@ public class WatheRPClient implements ClientModInitializer {
      * @return true si la touche a été consommée
      */
     private static boolean answerProposalFromScreen(net.minecraft.client.gui.screen.Screen sc, int key, int scancode) {
+        if (sc.getFocused() instanceof net.minecraft.client.gui.widget.TextFieldWidget) return false;
+        ClientRp.ShowReq sr = ClientRp.activeShowRequest();
+        if (sr != null && viewKey != null && !viewKey.isUnbound() && viewKey.matchesKey(key, scancode)) {
+            answerShow(sr.req.id(), true);
+            return true;
+        }
         Net.Proposal p = ClientRp.activeProposal();
-        if (p == null || sc.getFocused() instanceof net.minecraft.client.gui.widget.TextFieldWidget) return false;
+        if (p == null) return false;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (acceptKey != null && !acceptKey.isUnbound() && acceptKey.matchesKey(key, scancode)) {
             ClientPlayNetworking.send(new Net.Reply(p.id(), false, ""));
@@ -288,6 +304,12 @@ public class WatheRPClient implements ClientModInitializer {
             return true;
         }
         return false;
+    }
+
+    /** Répond à une proposition de consultation de billet : accepter (la fiche s'ouvre alors) ou refuser. */
+    public static void answerShow(int id, boolean accept) {
+        ClientPlayNetworking.send(new Net.ShowRequestAction(id, accept ? "accept" : "decline"));
+        ClientRp.removeShowRequest(id);
     }
 
     /** Ouvre la saisie du pseudonyme : l'expiration de la demande est suspendue tant que l'écran est ouvert. */

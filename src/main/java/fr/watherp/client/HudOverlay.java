@@ -74,7 +74,28 @@ public final class HudOverlay {
             int bw = (int) ((w - 2) * (left / (float) Math.max(1L, pp == null ? 1L : pp.popupTotalMs)));
             c.fill(x + 1, y + h - 4, x + 1 + bw, y + h - 2, Ui.ACCENT);
         }
+        // sous le bandeau de présentation s'il y en a un, pour que les deux restent lisibles
+        renderShowRequest(c, tr, sw, now, p != null ? 22 + 56 + 4 : 22);
+    }
 
+    /** Bandeau « X souhaite vous montrer son billet de train » : la fiche ne s'ouvre qu'après avoir appuyé sur la touche. */
+    private static void renderShowRequest(DrawContext c, TextRenderer tr, int sw, long now, int y) {
+        ClientRp.ShowReq r = ClientRp.activeShowRequest();
+        if (r == null) return;
+        boolean unbound = WatheRPClient.viewKey == null || WatheRPClient.viewKey.isUnbound();
+        String hint = unbound ? "Aucune touche assignée : Options > Contrôles > Wathe RP"
+            : "[" + keyName(WatheRPClient.viewKey) + "] Regarder le billet";
+        String name = r.req.fromName(), line = "souhaite vous montrer son billet de train";
+        int w = Math.max(270, Math.max(tr.getWidth(hint), Math.max(tr.getWidth(name), tr.getWidth(line))) + 20), h = 56, x = (sw - w) / 2;
+        long left = Math.max(0, r.popupEndMs - now);
+        c.fill(x, y, x + w, y + h, Ui.BG);
+        c.drawBorder(x, y, w, h, Ui.BORDER);
+        Ui.corners(c, x, y, w, h, 6, Ui.AQUA);
+        c.drawText(tr, tr.trimToWidth(name, w - 20), x + 10, y + 8, Ui.AQUA, false);
+        c.drawText(tr, line, x + 10, y + 19, Ui.TEXT, false);
+        c.drawText(tr, hint, x + 10, y + 33, unbound ? Ui.YELLOW : Ui.GREEN, false);
+        int bw = (int) ((w - 2) * (left / (float) Math.max(1L, r.popupTotalMs)));
+        c.fill(x + 1, y + h - 4, x + 1 + bw, y + h - 2, Ui.AQUA);
     }
 
     /** Appelé après le rendu de n'importe quel écran. */

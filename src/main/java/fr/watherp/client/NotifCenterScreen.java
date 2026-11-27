@@ -90,6 +90,7 @@ public class NotifCenterScreen extends Screen {
             c.drawText(tr, tr.trimToWidth(n.title(), lw - 24 - tr.getWidth(when)), lx + 8, ry + 3, hover ? Ui.ACCENT : Ui.TEXT, false);
             c.drawText(tr, when, lx + lw - 6 - tr.getWidth(when), ry + 3, Ui.MUTED, false);
             ClientRp.Prop pr = "proposal".equals(n.kind()) ? ClientRp.prop(n.chat()) : null;
+            ClientRp.ShowReq sr = "showid".equals(n.kind()) ? ClientRp.showReq(n.chat()) : null;
             if (pr != null) {
                 int bw = 70, bx = lx + lw - 3 * (bw + 3) - 3, bh = 12, byy = ry + 12;
                 long left = pr.paused() ? -1 : Math.max(0, (pr.endMs - System.currentTimeMillis()) / 1000);
@@ -97,7 +98,13 @@ public class NotifCenterScreen extends Screen {
                 Ui.button(c, tr, bx, byy, bw, bh, "Accepter", mx, my, true, Ui.GREEN);
                 Ui.button(c, tr, bx + bw + 3, byy, bw, bh, "Pseudonyme", mx, my, true, Ui.ACCENT);
                 Ui.button(c, tr, bx + 2 * (bw + 3), byy, bw, bh, "Refuser", mx, my, true, Ui.RED);
-            } else if ("proposal".equals(n.kind())) {
+            } else if (sr != null) {
+                int bw = 70, bx = lx + lw - 2 * (bw + 3) - 3, bh = 12, byy = ry + 12;
+                long left = Math.max(0, (sr.endMs - System.currentTimeMillis()) / 1000);
+                c.drawText(tr, "expire dans " + left + " s", lx + 8, ry + 14, Ui.YELLOW, false);
+                Ui.button(c, tr, bx, byy, bw, bh, "Regarder", mx, my, true, Ui.GREEN);
+                Ui.button(c, tr, bx + bw + 3, byy, bw, bh, "Refuser", mx, my, true, Ui.RED);
+            } else if ("proposal".equals(n.kind()) || "showid".equals(n.kind())) {
                 c.drawText(tr, "Demande expirée ou traitée", lx + 8, ry + 14, Ui.MUTED, false);
             } else {
                 c.drawText(tr, tr.trimToWidth(n.text(), lw - 16), lx + 8, ry + 14, Ui.MUTED, false);
@@ -120,6 +127,7 @@ public class NotifCenterScreen extends Screen {
         return switch (kind) {
             case "staff" -> Ui.RED;
             case "invite", "proposal" -> Ui.GREEN;
+            case "showid" -> Ui.AQUA;
             case "reveal", "revealed" -> Ui.ACCENT;
             case "debrief" -> Ui.YELLOW;
             default -> Ui.AQUA;
@@ -152,6 +160,17 @@ public class NotifCenterScreen extends Screen {
                         } else if (Ui.inside(mx, my, bx + 2 * (bw + 3), ry + 12, bw, 12)) {
                             ClientPlayNetworking.send(new Net.ProposalAction(pr.p.id(), "decline"));
                             ClientRp.removeProposal(pr.p.id());
+                        }
+                        return true;
+                    }
+                    if ("showid".equals(n.kind())) {
+                        ClientRp.ShowReq sr = ClientRp.showReq(n.chat());
+                        if (sr == null) return true;
+                        int bw = 70, bx = lx + lw - 2 * (bw + 3) - 3, ry = ly + (idx - scroll) * ROW_H;
+                        if (Ui.inside(mx, my, bx, ry + 12, bw, 12)) {
+                            WatheRPClient.answerShow(sr.req.id(), true);
+                        } else if (Ui.inside(mx, my, bx + bw + 3, ry + 12, bw, 12)) {
+                            WatheRPClient.answerShow(sr.req.id(), false);
                         }
                         return true;
                     }

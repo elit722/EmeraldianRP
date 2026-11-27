@@ -54,6 +54,28 @@ public final class ClientRp {
 
     public static final List<Prop> props = new ArrayList<>();
 
+    /**
+     * Proposition de consulter le billet de train de quelqu'un : rien n'est affiché tant que le joueur n'a pas accepté.
+     * Expire à endMs ; le bandeau reste visible jusqu'à popupEndMs, la demande reste dans le centre des notifications jusqu'à endMs.
+     */
+    public static final class ShowReq {
+        public final Net.ShowRequest req;
+        public final long endMs, popupEndMs, popupTotalMs;
+
+        ShowReq(Net.ShowRequest req, long now) {
+            this.req = req;
+            this.endMs = now + req.seconds() * 1000L;
+            this.popupTotalMs = Math.min(req.popupSeconds(), req.seconds()) * 1000L;
+            this.popupEndMs = now + popupTotalMs;
+        }
+
+        public boolean expired(long now) {
+            return now > endMs;
+        }
+    }
+
+    public static final List<ShowReq> showReqs = new ArrayList<>();
+
     public record AlertCard(Net.Alert alert, long endMs) {}
 
     public static final List<AlertCard> alerts = new ArrayList<>();
@@ -262,6 +284,43 @@ public final class ClientRp {
         playPing(1.2f);
     }
 
+    /** Quelqu'un propose de nous montrer son billet de train : bandeau + notification, la fiche ne s'ouvre qu'après acceptation. */
+    public static void onShowRequest(Net.ShowRequest r) {
+        long now = System.currentTimeMillis();
+        showReqs.removeIf(x -> x.req.id() == r.id());
+        showReqs.add(new ShowReq(r, now));
+        addNotif("showid", r.id(), r.fromName() + " souhaite vous montrer son billet de train", "Regarder · Refuser");
+        playPing(1.2f);
+    }
+
+    public static void onShowRequestGone(int id) {
+        if (id == -1) showReqs.clear();
+        else removeShowRequest(id);
+    }
+
+    public static void removeShowRequest(int id) {
+        showReqs.removeIf(x -> x.req.id() == id);
+    }
+
+    /** Proposition de consultation encore valide (non expirée) pour cet id, sinon null. */
+    public static ShowReq showReq(int id) {
+        long now = System.currentTimeMillis();
+        showReqs.removeIf(x -> x.expired(now));
+        for (ShowReq x : showReqs) if (x.req.id() == id) return x;
+        return null;
+    }
+
+    /** Proposition de consultation la plus récente dont le bandeau est encore affiché (c'est à elle que répond la touche), sinon null. */
+    public static ShowReq activeShowRequest() {
+        long now = System.currentTimeMillis();
+        showReqs.removeIf(x -> x.expired(now));
+        for (int i = showReqs.size() - 1; i >= 0; i--) {
+            ShowReq x = showReqs.get(i);
+            if (now <= x.popupEndMs) return x;
+        }
+        return null;
+    }
+
     /** Nouvelle liste des pseudonymes révélables : une notification invite à révéler son vrai nom pour chaque nouvelle entrée. */
     public static void onAliasList(List<Net.AliasEntry> list) {
         if (aliasSynced) {
@@ -353,6 +412,7 @@ public final class ClientRp {
         contacts = new ArrayList<>();
         debrief = null;
         props.clear();
+        showReqs.clear();
         alerts.clear();
         tickets = new ArrayList<>();
         records = new ArrayList<>();
